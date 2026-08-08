@@ -58,6 +58,15 @@ public class PointsPlaceholderExpansion extends PlaceholderExpansion {
                         return null;
                     }
             }
+            if (placeholder.toLowerCase().startsWith("has_")) {
+                final int points = this.dataManager.getEffectivePoints(player.getUniqueId());
+                try {
+                    final int compare = Integer.parseInt(placeholder.substring("has_".length()));
+                    return String.valueOf(points >= compare);
+                } catch (final NumberFormatException ignored) {
+                    return "false";
+                }
+            }
         }
 
         if (placeholder.toLowerCase().startsWith("points_for_")) {
