@@ -83,12 +83,12 @@ public class DataManager extends AbstractDataManager implements Listener {
                 .concurrencyLevel(2)
                 .expireAfterAccess(5, TimeUnit.MINUTES)
                 .refreshAfterWrite(org.black_ixx.playerpoints.config.SettingKey.CACHE_DURATION.get(), TimeUnit.SECONDS)
-                .build(new CacheLoader<UUID, Integer>() {
+                .build(CacheLoader.asyncReloading(new CacheLoader<UUID, Integer>() {
                     @Override
                     public Integer load(UUID uuid) {
                         return DataManager.this.getPoints(uuid);
                     }
-                });
+                }, runnable -> this.rosePlugin.getScheduler().runTaskAsync(runnable)));
 
         this.updateTask = this.rosePlugin.getScheduler().runTaskTimerAsync(this::update, 10L, 10L);
         if (SettingKey.TAB_COMPLETE_SHOW_ALL_PLAYERS.get())
