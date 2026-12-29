@@ -14,6 +14,7 @@ import org.black_ixx.playerpoints.manager.LocaleManager;
 import org.black_ixx.playerpoints.models.SortedPlayer;
 import org.black_ixx.playerpoints.models.Tuple;
 import org.black_ixx.playerpoints.util.PointsUtils;
+import org.black_ixx.playerpoints.util.TimeUtils;
 import org.bukkit.OfflinePlayer;
 
 public class PointsPlaceholderExpansion extends PlaceholderExpansion {
@@ -47,6 +48,29 @@ public class PointsPlaceholderExpansion extends PlaceholderExpansion {
                     return PointsUtils.formatPoints(this.dataManager.getEffectivePoints(player.getUniqueId()));
                 case "points_shorthand":
                     return PointsUtils.formatPointsShorthand(this.dataManager.getEffectivePoints(player.getUniqueId()));
+                case "permanent_points":
+                    return String.valueOf(this.dataManager.getEffectivePermanentPoints(player.getUniqueId()));
+                case "permanent_points_formatted":
+                    return PointsUtils.formatPoints(this.dataManager.getEffectivePermanentPoints(player.getUniqueId()));
+                case "permanent_points_shorthand":
+                    return PointsUtils.formatPointsShorthand(this.dataManager.getEffectivePermanentPoints(player.getUniqueId()));
+                case "temporary_points":
+                case "temp_points":
+                    return String.valueOf(this.dataManager.getTemporaryPoints(player.getUniqueId()));
+                case "temporary_points_formatted":
+                case "temp_points_formatted":
+                    return PointsUtils.formatPoints(this.dataManager.getTemporaryPoints(player.getUniqueId()));
+                case "temporary_points_shorthand":
+                case "temp_points_shorthand":
+                    return PointsUtils.formatPointsShorthand(this.dataManager.getTemporaryPoints(player.getUniqueId()));
+                case "temporary_expiration":
+                case "temp_expiration":
+                    long expiration = this.dataManager.getNextTemporaryPointsExpiration(player.getUniqueId());
+                    return String.valueOf(expiration > 0 ? expiration / 1000L : 0);
+                case "temporary_expiration_formatted":
+                case "temp_expiration_formatted":
+                    long formattedExpiration = this.dataManager.getNextTemporaryPointsExpiration(player.getUniqueId());
+                    return formattedExpiration > 0 ? TimeUtils.formatTimestamp(formattedExpiration) : "-";
                 case "leaderboard_position":
                     Long position = this.leaderboardManager.getPlayerLeaderboardPosition(player.getUniqueId());
                     return String.valueOf(position != null ? position : -1);
@@ -69,6 +93,12 @@ public class PointsPlaceholderExpansion extends PlaceholderExpansion {
         } else if (placeholder.toLowerCase().startsWith("points_shorthand_for_")) {
             String suffix = placeholder.substring("points_shorthand_for_".length());
             return this.getPointsByName(suffix, PointsUtils::formatPointsShorthand);
+        } else if (placeholder.toLowerCase().startsWith("permanent_points_for_")) {
+            String suffix = placeholder.substring("permanent_points_for_".length());
+            return this.getPointsByName(suffix, String::valueOf, BalanceType.PERMANENT);
+        } else if (placeholder.toLowerCase().startsWith("temporary_points_for_")) {
+            String suffix = placeholder.substring("temporary_points_for_".length());
+            return this.getPointsByName(suffix, String::valueOf, BalanceType.TEMPORARY);
         }
 
         if (placeholder.toLowerCase().startsWith("leaderboard_")) {
@@ -113,6 +143,10 @@ public class PointsPlaceholderExpansion extends PlaceholderExpansion {
     }
 
     private String getPointsByName(String username, Function<Integer, String> formatter) {
+        return this.getPointsByName(username, formatter, BalanceType.TOTAL);
+    }
+
+    private String getPointsByName(String username, Function<Integer, String> formatter, BalanceType balanceType) {
         try {
             Tuple<UUID, String> target = this.playerCache.get(username, () -> {
                 Tuple<UUID, String> byName = PointsUtils.getPlayerByName(username);
@@ -120,10 +154,28 @@ public class PointsPlaceholderExpansion extends PlaceholderExpansion {
                     throw new Exception("Player not found");
                 return byName;
             });
-            return formatter.apply(this.dataManager.getEffectivePoints(target.getFirst()));
+            int points;
+            switch (balanceType) {
+                case PERMANENT:
+                    points = this.dataManager.getEffectivePermanentPoints(target.getFirst());
+                    break;
+                case TEMPORARY:
+                    points = this.dataManager.getTemporaryPoints(target.getFirst());
+                    break;
+                default:
+                    points = this.dataManager.getEffectivePoints(target.getFirst());
+                    break;
+            }
+            return formatter.apply(points);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private enum BalanceType {
+        TOTAL,
+        PERMANENT,
+        TEMPORARY
     }
 
     @Override

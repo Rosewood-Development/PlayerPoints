@@ -41,10 +41,12 @@ import org.black_ixx.playerpoints.config.SettingKey;
 import org.black_ixx.playerpoints.database.migrations._1_Create_Tables;
 import org.black_ixx.playerpoints.database.migrations._2_Add_Table_Username_Cache;
 import org.black_ixx.playerpoints.database.migrations._3_Add_Table_Transaction_Log;
+import org.black_ixx.playerpoints.database.migrations._4_Add_Table_Temporary_Points;
 import org.black_ixx.playerpoints.listeners.PointsMessageListener;
 import org.black_ixx.playerpoints.models.PendingTransaction;
 import org.black_ixx.playerpoints.models.SortedPlayer;
 import org.black_ixx.playerpoints.models.TransactionType;
+import org.black_ixx.playerpoints.models.TemporaryPoints;
 import org.black_ixx.playerpoints.models.UpdateType;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -58,10 +60,13 @@ public class DataManager extends AbstractDataManager implements Listener {
 
     private ScheduledTask updateTask;
     private ScheduledTask accountUpdateTask;
+    private ScheduledTask temporaryCleanupTask;
     private LoadingCache<UUID, Integer> pointsCache;
+    private LoadingCache<UUID, List<TemporaryPoints>> temporaryPointsCache;
     private final Map<UUID, Deque<PendingTransaction>> pendingTransactions;
     private final Map<UUID, String> pendingUsernameUpdates;
     private final Set<String> allAccountNames;
+    private final Map<UUID, Object> balanceLocks;
     private boolean isModernSqlite;
     private boolean logTransactions;
 
@@ -71,6 +76,7 @@ public class DataManager extends AbstractDataManager implements Listener {
         this.pendingTransactions = new ConcurrentHashMap<>();
         this.pendingUsernameUpdates = new ConcurrentHashMap<>();
         this.allAccountNames = Collections.newSetFromMap(new ConcurrentHashMap<>());
+        this.balanceLocks = new ConcurrentHashMap<>();
 
         Bukkit.getPluginManager().registerEvents(this, rosePlugin);
     }
@@ -89,8 +95,19 @@ public class DataManager extends AbstractDataManager implements Listener {
                         return DataManager.this.getPoints(uuid);
                     }
                 });
+        this.temporaryPointsCache = CacheBuilder.newBuilder()
+                .concurrencyLevel(2)
+                .expireAfterAccess(5, TimeUnit.MINUTES)
+                .refreshAfterWrite(org.black_ixx.playerpoints.config.SettingKey.CACHE_DURATION.get(), TimeUnit.SECONDS)
+                .build(new CacheLoader<UUID, List<TemporaryPoints>>() {
+                    @Override
+                    public List<TemporaryPoints> load(UUID uuid) {
+                        return DataManager.this.loadTemporaryPointEntries(uuid);
+                    }
+                });
 
         this.updateTask = this.rosePlugin.getScheduler().runTaskTimerAsync(this::update, 10L, 10L);
+        this.temporaryCleanupTask = this.rosePlugin.getScheduler().runTaskTimerAsync(this::cleanupExpiredTemporaryPoints, 1200L, 1200L);
         if (SettingKey.TAB_COMPLETE_SHOW_ALL_PLAYERS.get())
             this.accountUpdateTask = this.rosePlugin.getScheduler().runTaskTimerAsync(this::updateAccountUUIDMaps, 10L, org.black_ixx.playerpoints.config.SettingKey.CACHED_ACCOUNT_LIST_REFRESH_INTERVAL.get() * 20);
 
@@ -128,12 +145,19 @@ public class DataManager extends AbstractDataManager implements Listener {
             this.accountUpdateTask = null;
         }
 
+        if (this.temporaryCleanupTask != null) {
+            this.temporaryCleanupTask.cancel();
+            this.temporaryCleanupTask = null;
+        }
+
         this.update();
 
         this.pointsCache.invalidateAll();
+        this.temporaryPointsCache.invalidateAll();
         this.pendingTransactions.clear();
         this.pendingUsernameUpdates.clear();
         this.allAccountNames.clear();
+        this.balanceLocks.clear();
 
         super.disable();
     }
@@ -202,14 +226,18 @@ public class DataManager extends AbstractDataManager implements Listener {
      * @return the effective points value
      */
     public int getEffectivePoints(UUID playerId) {
-        return this.getEffectivePoints(playerId, this.pendingTransactions.get(playerId), null);
+        return combinePoints(this.getEffectivePermanentPoints(playerId), this.getTemporaryPoints(playerId));
     }
 
     public int getEffectivePoints(UUID playerId, int points) {
-        return this.getEffectivePoints(playerId, this.pendingTransactions.get(playerId), points);
+        return combinePoints(this.getEffectivePermanentPoints(playerId, this.pendingTransactions.get(playerId), points), this.getTemporaryPoints(playerId));
     }
 
-    private int getEffectivePoints(UUID playerId, Deque<PendingTransaction> transactions, Integer points) {
+    public int getEffectivePermanentPoints(UUID playerId) {
+        return this.getEffectivePermanentPoints(playerId, this.pendingTransactions.get(playerId), null);
+    }
+
+    private int getEffectivePermanentPoints(UUID playerId, Deque<PendingTransaction> transactions, Integer points) {
         // Get the cached amount or fetch it fresh from the database
         if (points == null) {
             try {
@@ -312,12 +340,211 @@ public class DataManager extends AbstractDataManager implements Listener {
      * @return true if the transaction was successful, false otherwise
      */
     public boolean offsetPoints(TransactionType transactionType, UUID playerId, String sourceDescription, UUID source, int amount) {
-        int points = this.getEffectivePoints(playerId);
-        if (points + amount < 0)
+        synchronized (this.getBalanceLock(playerId)) {
+            int points = this.getEffectivePermanentPoints(playerId);
+            if ((long) points + amount < 0)
+                return false;
+
+            this.getPendingTransactions(playerId).add(new PendingTransaction(UpdateType.OFFSET, transactionType, sourceDescription, source, amount));
+            return true;
+        }
+    }
+
+    public List<TemporaryPoints> getTemporaryPointEntries(UUID playerId) {
+        long now = System.currentTimeMillis();
+        try {
+            List<TemporaryPoints> activeEntries = new ArrayList<>();
+            for (TemporaryPoints entry : this.temporaryPointsCache.get(playerId)) {
+                if (entry.getAmount() > 0 && entry.getExpiresAt() > now)
+                    activeEntries.add(entry);
+            }
+            return activeEntries;
+        } catch (ExecutionException e) {
+            e.printStackTrace();
+            return Collections.emptyList();
+        }
+    }
+
+    private List<TemporaryPoints> loadTemporaryPointEntries(UUID playerId) {
+        List<TemporaryPoints> entries = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        this.databaseConnector.connect(connection -> {
+            String query = "SELECT points, expires_at FROM " + this.getTemporaryPointsTableName() +
+                    " WHERE uuid = ? AND points > 0 AND expires_at > ? ORDER BY expires_at ASC";
+            try (PreparedStatement statement = connection.prepareStatement(query)) {
+                statement.setString(1, playerId.toString());
+                statement.setLong(2, now);
+                ResultSet result = statement.executeQuery();
+                while (result.next())
+                    entries.add(new TemporaryPoints(result.getInt(1), result.getLong(2)));
+            }
+        });
+        return entries;
+    }
+
+    public int getTemporaryPoints(UUID playerId) {
+        return sumTemporaryPoints(this.getTemporaryPointEntries(playerId));
+    }
+
+    public long getNextTemporaryPointsExpiration(UUID playerId) {
+        List<TemporaryPoints> entries = this.getTemporaryPointEntries(playerId);
+        return entries.isEmpty() ? -1 : entries.get(0).getExpiresAt();
+    }
+
+    private void cleanupExpiredTemporaryPoints() {
+        long now = System.currentTimeMillis();
+        this.databaseConnector.connect(connection -> {
+            String query = "DELETE FROM " + this.getTemporaryPointsTableName() + " WHERE expires_at <= ? OR points <= 0";
+            try (PreparedStatement statement = connection.prepareStatement(query)) {
+                statement.setLong(1, now);
+                statement.executeUpdate();
+            }
+        });
+    }
+
+    public boolean giveTemporaryPoints(UUID playerId, int amount, long expiresAt) {
+        if (amount <= 0 || expiresAt <= System.currentTimeMillis())
             return false;
 
-        this.getPendingTransactions(playerId).add(new PendingTransaction(UpdateType.OFFSET, transactionType, sourceDescription, source, amount));
-        return true;
+        synchronized (this.getBalanceLock(playerId)) {
+            AtomicBoolean success = new AtomicBoolean();
+            this.databaseConnector.connect(connection -> {
+                String query = "INSERT INTO " + this.getTemporaryPointsTableName() + " (uuid, points, expires_at) VALUES (?, ?, ?)";
+                try (PreparedStatement statement = connection.prepareStatement(query)) {
+                    statement.setString(1, playerId.toString());
+                    statement.setInt(2, amount);
+                    statement.setLong(3, expiresAt);
+                    success.set(statement.executeUpdate() > 0);
+                }
+            });
+            this.temporaryPointsCache.invalidate(playerId);
+            return success.get();
+        }
+    }
+
+    public boolean setTemporaryPoints(UUID playerId, int amount, long expiresAt) {
+        if (amount < 0 || (amount > 0 && expiresAt <= System.currentTimeMillis()))
+            return false;
+
+        synchronized (this.getBalanceLock(playerId)) {
+            this.clearTemporaryPointsInternal(playerId);
+            return amount == 0 || this.giveTemporaryPoints(playerId, amount, expiresAt);
+        }
+    }
+
+    public boolean takeTemporaryPoints(UUID playerId, int amount) {
+        if (amount < 0)
+            return false;
+        synchronized (this.getBalanceLock(playerId)) {
+            return this.takeTemporaryPointsInternal(playerId, amount);
+        }
+    }
+
+    public void clearTemporaryPoints(UUID playerId) {
+        synchronized (this.getBalanceLock(playerId)) {
+            this.clearTemporaryPointsInternal(playerId);
+        }
+    }
+
+    public boolean deductPoints(TransactionType transactionType, UUID playerId, String sourceDescription, UUID source, int amount) {
+        if (amount < 0)
+            return false;
+        synchronized (this.getBalanceLock(playerId)) {
+            int temporary = sumTemporaryPoints(this.loadTemporaryPointEntries(playerId));
+            this.temporaryPointsCache.invalidate(playerId);
+            int permanent = this.getEffectivePermanentPoints(playerId);
+            if ((long) temporary + permanent < amount)
+                return false;
+
+            int temporaryDeduction = Math.min(temporary, amount);
+            if (!this.takeTemporaryPointsInternal(playerId, temporaryDeduction))
+                return false;
+
+            int permanentDeduction = amount - temporaryDeduction;
+            if (permanentDeduction > 0 && !this.offsetPoints(transactionType, playerId, sourceDescription, source, -permanentDeduction)) {
+                // This should only be reachable if another component changed the permanent balance concurrently.
+                if (temporaryDeduction > 0)
+                    this.giveTemporaryPoints(playerId, temporaryDeduction, System.currentTimeMillis() + 60_000L);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private boolean takeTemporaryPointsInternal(UUID playerId, int amount) {
+        if (amount == 0)
+            return true;
+
+        AtomicInteger remaining = new AtomicInteger(amount);
+        long now = System.currentTimeMillis();
+        this.databaseConnector.connect(connection -> {
+            String select = "SELECT id, points FROM " + this.getTemporaryPointsTableName() +
+                    " WHERE uuid = ? AND points > 0 AND expires_at > ? ORDER BY expires_at ASC";
+            List<int[]> rows = new ArrayList<>();
+            try (PreparedStatement statement = connection.prepareStatement(select)) {
+                statement.setString(1, playerId.toString());
+                statement.setLong(2, now);
+                ResultSet result = statement.executeQuery();
+                long available = 0;
+                while (result.next()) {
+                    int points = result.getInt(2);
+                    rows.add(new int[] { result.getInt(1), points });
+                    available += points;
+                }
+                if (available < amount)
+                    return;
+            }
+
+            for (int[] row : rows) {
+                if (remaining.get() <= 0)
+                    break;
+                int id = row[0];
+                int points = row[1];
+                    int deduction = Math.min(points, remaining.get());
+                    String update = points == deduction
+                            ? "DELETE FROM " + this.getTemporaryPointsTableName() + " WHERE id = ?"
+                            : "UPDATE " + this.getTemporaryPointsTableName() + " SET points = points - ? WHERE id = ?";
+                    try (PreparedStatement updateStatement = connection.prepareStatement(update)) {
+                        if (points == deduction) {
+                            updateStatement.setInt(1, id);
+                        } else {
+                            updateStatement.setInt(1, deduction);
+                            updateStatement.setInt(2, id);
+                        }
+                        updateStatement.executeUpdate();
+                    }
+                    remaining.addAndGet(-deduction);
+            }
+        });
+        this.temporaryPointsCache.invalidate(playerId);
+        return remaining.get() == 0;
+    }
+
+    private void clearTemporaryPointsInternal(UUID playerId) {
+        this.databaseConnector.connect(connection -> {
+            String query = "DELETE FROM " + this.getTemporaryPointsTableName() + " WHERE uuid = ?";
+            try (PreparedStatement statement = connection.prepareStatement(query)) {
+                statement.setString(1, playerId.toString());
+                statement.executeUpdate();
+            }
+        });
+        this.temporaryPointsCache.invalidate(playerId);
+    }
+
+    private Object getBalanceLock(UUID playerId) {
+        return this.balanceLocks.computeIfAbsent(playerId, ignored -> new Object());
+    }
+
+    private static int combinePoints(int first, int second) {
+        long total = (long) first + second;
+        return total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
+    }
+
+    private static int sumTemporaryPoints(List<TemporaryPoints> entries) {
+        long total = 0;
+        for (TemporaryPoints entry : entries)
+            total += entry.getAmount();
+        return total > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) total;
     }
 
     private void updatePoints(Map<UUID, Deque<PendingTransaction>> transactionsMap) {
@@ -454,7 +681,8 @@ public class DataManager extends AbstractDataManager implements Listener {
                 while (result.next()) {
                     UUID uuid = UUID.fromString(result.getString(1));
                     String username = result.getString(2);
-                    int pointsValue = this.getEffectivePoints(uuid, result.getInt(3));
+                    // Leaderboards remain based on permanent points so expiring grants cannot distort rankings.
+                    int pointsValue = this.getEffectivePermanentPoints(uuid, this.pendingTransactions.get(uuid), result.getInt(3));
 
                     if (username != null) {
                         if (org.black_ixx.playerpoints.config.SettingKey.SHOW_NON_PLAYER_ACCOUNTS_ON_LEADERBOARDS.get()) {
@@ -524,13 +752,20 @@ public class DataManager extends AbstractDataManager implements Listener {
 
     public void deleteAccount(UUID accountID) {
         this.pointsCache.invalidate(accountID);
+        this.temporaryPointsCache.invalidate(accountID);
         this.pendingTransactions.remove(accountID);
+        this.balanceLocks.remove(accountID);
 
         String username = this.lookupCachedUsername(accountID);
 
         this.databaseConnector.connect(connection -> {
             String usernameDeleteQuery = "DELETE FROM " + this.getPointsTableName() + " WHERE " + this.getUuidColumnName() + " = ?";
             try (PreparedStatement statement = connection.prepareStatement(usernameDeleteQuery)) {
+                statement.setString(1, accountID.toString());
+                statement.executeUpdate();
+            }
+            String temporaryDeleteQuery = "DELETE FROM " + this.getTemporaryPointsTableName() + " WHERE uuid = ?";
+            try (PreparedStatement statement = connection.prepareStatement(temporaryDeleteQuery)) {
                 statement.setString(1, accountID.toString());
                 statement.executeUpdate();
             }
@@ -700,6 +935,10 @@ public class DataManager extends AbstractDataManager implements Listener {
         }
     }
 
+    private String getTemporaryPointsTableName() {
+        return super.getTablePrefix() + "temporary_points";
+    }
+
     private String getUuidColumnName() {
         if (org.black_ixx.playerpoints.config.SettingKey.LEGACY_DATABASE_MODE.get()) {
             return "playername";
@@ -713,7 +952,8 @@ public class DataManager extends AbstractDataManager implements Listener {
         return Arrays.asList(
                 _1_Create_Tables::new,
                 _2_Add_Table_Username_Cache::new,
-                _3_Add_Table_Transaction_Log::new
+                _3_Add_Table_Transaction_Log::new,
+                _4_Add_Table_Temporary_Points::new
         );
     }
 

@@ -32,6 +32,10 @@ public class LookCommand extends BasePointsCommand {
             int amount = this.api.look(player.getFirst());
             this.localeManager.sendCommandMessage(sender, "command-look-success", StringPlaceholders.builder("player", player.getSecond())
                     .add("amount", PointsUtils.formatPoints(amount))
+                    .add("permanent", PointsUtils.formatPoints(this.api.lookPermanent(player.getFirst())))
+                    .add("temporary", PointsUtils.formatPoints(this.api.lookTemporary(player.getFirst())))
+                    .add("expiration", this.api.getNextTemporaryExpiration(player.getFirst()) > 0
+                            ? org.black_ixx.playerpoints.util.TimeUtils.formatTimestamp(this.api.getNextTemporaryExpiration(player.getFirst())) : "-")
                     .add("currency", this.localeManager.getCurrencyName(amount))
                     .build());
         });

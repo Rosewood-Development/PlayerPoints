@@ -22,6 +22,10 @@ public class MeCommand extends BasePointsCommand {
         LocaleManager localeManager = this.rosePlugin.getManager(LocaleManager.class);
         int amount = this.api.look(((Player) sender).getUniqueId());
         localeManager.sendCommandMessage(sender, "command-me-success", StringPlaceholders.builder("amount", PointsUtils.formatPoints(amount))
+                .add("permanent", PointsUtils.formatPoints(this.api.lookPermanent(((Player) sender).getUniqueId())))
+                .add("temporary", PointsUtils.formatPoints(this.api.lookTemporary(((Player) sender).getUniqueId())))
+                .add("expiration", this.api.getNextTemporaryExpiration(((Player) sender).getUniqueId()) > 0
+                        ? org.black_ixx.playerpoints.util.TimeUtils.formatTimestamp(this.api.getNextTemporaryExpiration(((Player) sender).getUniqueId())) : "-")
                 .add("currency", localeManager.getCurrencyName(amount))
                 .build());
     }

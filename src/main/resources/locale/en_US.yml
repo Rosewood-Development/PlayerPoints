@@ -26,6 +26,7 @@ argument-handler-value: 'Value [%input%] is not valid'
 votifier-voted: '&eThanks for voting on %service%! &b%amount% &ehas been added to your balance.'
 leaderboard-empty-entry: 'This could be you!'
 command-cooldown: '&cPlease wait before using that command again.'
+temporary-points-login-reminder: '&eYou currently have &b%amount% &etemporary points. The next batch expires in &b%days% &edays &7(%expiration%).'
 
 # Base Command Message
 base-command-color: '&e'
@@ -54,7 +55,7 @@ command-take-not-enough: '&b%player% &cdoes not have enough %currency% for that.
 
 # Look Command
 command-look-description: 'View a player''s points'
-command-look-success: '&b%player% &ehas &b%amount% &e%currency%.'
+command-look-success: '&b%player% &ehas &b%amount% &e%currency% &7(permanent: %permanent%, temporary: %temporary%, next expiry: %expiration%).'
 
 # Pay Command
 command-pay-description: 'Pay a player'
@@ -74,7 +75,26 @@ command-reset-success: '&aReset the %currency% for &b%player%&a.'
 
 # Me Command
 command-me-description: 'View your points'
-command-me-success: '&eYou have &b%amount% &e%currency%.'
+command-me-success: '&eYou have &b%amount% &e%currency% &7(permanent: %permanent%, temporary: %temporary%, next expiry: %expiration%).'
+
+# Temporary Points Command
+command-temporary-description: 'Manage temporary points'
+command-temporary-invalid-duration: '&cInvalid duration. Use values such as 30m, 12h, 7d, or 1w2d.'
+command-temporary-give-success: '&aTemporary points updated for &b%player%&a. Temporary: &b%temporary%&a, permanent: &b%permanent%&a, next expiry: &b%expiration%&a.'
+command-temporary-take-success: '&aTemporary points taken from &b%player%&a. Remaining temporary points: &b%temporary%&a.'
+command-temporary-set-success: '&aSet temporary points for &b%player% &ato &b%temporary%&a. Expiry: &b%expiration%&a.'
+command-temporary-reset-success: '&aCleared temporary points for &b%player%&a.'
+command-temporary-look-success: '&b%player% &ehas &b%temporary% &etemporary points and &b%permanent% &epermanent points. Expiring batches: &b%expirations%&e.'
+command-temporary-not-enough: '&b%player% &cdoes not have enough temporary points.'
+
+# Permanent Points Command
+command-permanent-description: 'Manage permanent points'
+command-permanent-give-success: '&aPermanent points updated for &b%player%&a. Permanent: &b%permanent%&a.'
+command-permanent-take-success: '&aPermanent points taken from &b%player%&a. Remaining permanent points: &b%permanent%&a.'
+command-permanent-set-success: '&aSet permanent points for &b%player% &ato &b%permanent%&a.'
+command-permanent-reset-success: '&aCleared permanent points for &b%player%&a.'
+command-permanent-look-success: '&b%player% &ehas &b%permanent% &epermanent points.'
+command-permanent-not-enough: '&b%player% &cdoes not have enough permanent points.'
 
 # Lead Command
 command-lead-description: 'View the leaderboard'

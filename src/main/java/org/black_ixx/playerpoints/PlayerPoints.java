@@ -12,6 +12,7 @@ import net.milkbowl.vault.economy.Economy;
 import org.black_ixx.playerpoints.config.SettingKey;
 import org.black_ixx.playerpoints.hook.PointsPlaceholderExpansion;
 import org.black_ixx.playerpoints.listeners.PointsMessageListener;
+import org.black_ixx.playerpoints.listeners.TemporaryPointsReminderListener;
 import org.black_ixx.playerpoints.listeners.VotifierListener;
 import org.black_ixx.playerpoints.manager.CommandManager;
 import org.black_ixx.playerpoints.manager.ConversionManager;
@@ -43,6 +44,8 @@ public class PlayerPoints extends RosePlugin {
 
     @Override
     public void enable() {
+        Bukkit.getPluginManager().registerEvents(new TemporaryPointsReminderListener(this), this);
+
         if (SettingKey.VAULT.get() && Bukkit.getPluginManager().isPluginEnabled("Vault")) {
             this.vaultLayer = new PlayerPointsVaultLayer(this);
 

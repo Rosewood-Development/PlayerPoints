@@ -75,6 +75,9 @@ public class PlayerPointsAPI {
     public boolean give(@NotNull UUID playerId, @Nullable UUID sourceId, int amount) {
         Objects.requireNonNull(playerId);
 
+        if (amount < 0)
+            return this.take(playerId, sourceId, -amount);
+
         PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, amount, TransactionType.OFFSET);
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled())
@@ -139,7 +142,31 @@ public class PlayerPointsAPI {
     public boolean take(@NotNull UUID playerId, @Nullable UUID sourceId, int amount) {
         Objects.requireNonNull(playerId);
 
-        return this.give(playerId, sourceId, -amount);
+        if (amount < 0)
+            return false;
+
+        PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, -amount, TransactionType.OFFSET);
+        Bukkit.getPluginManager().callEvent(event);
+        if (event.isCancelled() || event.getChange() > 0)
+            return false;
+
+        if (event.getChange() == 0)
+            return true;
+
+        return this.plugin.getManager(DataManager.class).deductPoints(TransactionType.OFFSET, playerId, "Take", sourceId, -event.getChange());
+    }
+
+    public boolean takePermanent(@NotNull UUID playerId, @Nullable UUID sourceId, int amount) {
+        Objects.requireNonNull(playerId);
+        if (amount < 0)
+            return false;
+
+        PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, -amount, TransactionType.OFFSET);
+        Bukkit.getPluginManager().callEvent(event);
+        if (event.isCancelled() || event.getChange() > 0)
+            return false;
+
+        return this.plugin.getManager(DataManager.class).offsetPoints(TransactionType.OFFSET, playerId, "Permanent Take", sourceId, event.getChange());
     }
 
     /**
@@ -152,6 +179,63 @@ public class PlayerPointsAPI {
         Objects.requireNonNull(playerId);
 
         return this.plugin.getManager(DataManager.class).getEffectivePoints(playerId);
+    }
+
+    public int lookPermanent(@NotNull UUID playerId) {
+        Objects.requireNonNull(playerId);
+        return this.plugin.getManager(DataManager.class).getEffectivePermanentPoints(playerId);
+    }
+
+    public int lookTemporary(@NotNull UUID playerId) {
+        Objects.requireNonNull(playerId);
+        return this.plugin.getManager(DataManager.class).getTemporaryPoints(playerId);
+    }
+
+    public long getNextTemporaryExpiration(@NotNull UUID playerId) {
+        Objects.requireNonNull(playerId);
+        return this.plugin.getManager(DataManager.class).getNextTemporaryPointsExpiration(playerId);
+    }
+
+    public boolean giveTemporary(@NotNull UUID playerId, @Nullable UUID sourceId, int amount, long expiresAt) {
+        Objects.requireNonNull(playerId);
+        if (amount <= 0)
+            return false;
+        PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, amount, TransactionType.OFFSET);
+        Bukkit.getPluginManager().callEvent(event);
+        return !event.isCancelled() && event.getChange() > 0
+                && this.plugin.getManager(DataManager.class).giveTemporaryPoints(playerId, event.getChange(), expiresAt);
+    }
+
+    public boolean takeTemporary(@NotNull UUID playerId, @Nullable UUID sourceId, int amount) {
+        Objects.requireNonNull(playerId);
+        if (amount < 0)
+            return false;
+        PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, -amount, TransactionType.OFFSET);
+        Bukkit.getPluginManager().callEvent(event);
+        return !event.isCancelled() && event.getChange() <= 0
+                && this.plugin.getManager(DataManager.class).takeTemporaryPoints(playerId, -event.getChange());
+    }
+
+    public boolean setTemporary(@NotNull UUID playerId, @Nullable UUID sourceId, int amount, long expiresAt) {
+        Objects.requireNonNull(playerId);
+        if (amount < 0)
+            return false;
+        int current = this.lookTemporary(playerId);
+        PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, amount - current, TransactionType.SET);
+        Bukkit.getPluginManager().callEvent(event);
+        long updated = (long) current + event.getChange();
+        return !event.isCancelled() && updated >= 0 && updated <= Integer.MAX_VALUE
+                && this.plugin.getManager(DataManager.class).setTemporaryPoints(playerId, (int) updated, expiresAt);
+    }
+
+    public boolean resetTemporary(@NotNull UUID playerId) {
+        Objects.requireNonNull(playerId);
+        PlayerPointsResetEvent event = new PlayerPointsResetEvent(playerId);
+        Bukkit.getPluginManager().callEvent(event);
+        if (event.isCancelled())
+            return false;
+        this.plugin.getManager(DataManager.class).clearTemporaryPoints(playerId);
+        return true;
     }
 
     /**
@@ -233,7 +317,7 @@ public class PlayerPointsAPI {
         Objects.requireNonNull(playerId);
 
         DataManager dataManager = this.plugin.getManager(DataManager.class);
-        int points = dataManager.getEffectivePoints(playerId);
+        int points = dataManager.getEffectivePermanentPoints(playerId);
         PlayerPointsChangeEvent event = new PlayerPointsChangeEvent(playerId, amount - points, TransactionType.SET);
         Bukkit.getPluginManager().callEvent(event);
         if (event.isCancelled())

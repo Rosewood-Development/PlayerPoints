@@ -19,6 +19,8 @@ permissions:
       playerpoints.give: true
       playerpoints.giveall: true
       playerpoints.take: true
+      playerpoints.temporary: true
+      playerpoints.permanent: true
       playerpoints.look: true
       playerpoints.pay: true
       playerpoints.set: true
@@ -43,6 +45,12 @@ permissions:
     default: op
   playerpoints.take:
     description: Gives access to the take command
+    default: op
+  playerpoints.temporary:
+    description: Gives access to temporary points management
+    default: op
+  playerpoints.permanent:
+    description: Gives access to permanent points management
     default: op
   playerpoints.look:
     description: Gives access to the look command

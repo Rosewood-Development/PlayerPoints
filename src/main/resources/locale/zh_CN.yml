@@ -26,6 +26,7 @@ argument-handler-value: '值 [%input%] 无效'
 votifier-voted: '&e感谢您在 %service% 上为我们投票! &b%amount% &e已经被添加到您的账户。'
 leaderboard-empty-entry: '这可能是你!'
 command-cooldown: '&c请等待一段时间再使用该命令。'
+temporary-points-login-reminder: '&e您当前拥有 &b%amount% &e临时点券，最近一批将在 &b%days% &e天后到期 &7（%expiration%）。'
 
 # 基础命令信息
 base-command-color: '&e'
@@ -54,7 +55,7 @@ command-take-not-enough: '&b%player% &c没有足够的点劵 %currency% 来被�
 
 # 查看命令
 command-look-description: '查看一名玩家的点卷数'
-command-look-success: '&b%player% &e有 &b%amount% &e%currency%。'
+command-look-success: '&b%player% &e共有 &b%amount% &e%currency% &7（永久：%permanent%，临时：%temporary%，最近过期：%expiration%）。'
 
 # 转账命令
 command-pay-description: '给一名玩家转账'
@@ -74,7 +75,26 @@ command-reset-success: '&a已重置 &b%player% &a的 %currency% 。'
 
 # 自查命令
 command-me-description: '查看您的点劵'
-command-me-success: '&e您有 &b%amount% &e%currency%。'
+command-me-success: '&e您共有 &b%amount% &e%currency% &7（永久：%permanent%，临时：%temporary%，最近过期：%expiration%）。'
+
+# 临时点券命令
+command-temporary-description: '单独管理临时点券'
+command-temporary-invalid-duration: '&c无效的有效期。可使用 30m、12h、7d 或 1w2d 等格式。'
+command-temporary-give-success: '&a已更新 &b%player% &a的临时点券。临时：&b%temporary%&a，永久：&b%permanent%&a，最近过期：&b%expiration%&a。'
+command-temporary-take-success: '&a已扣除 &b%player% &a的临时点券，剩余：&b%temporary%&a。'
+command-temporary-set-success: '&a已将 &b%player% &a的临时点券设置为 &b%temporary%&a，过期时间：&b%expiration%&a。'
+command-temporary-reset-success: '&a已清空 &b%player% &a的临时点券。'
+command-temporary-look-success: '&b%player% &e有 &b%temporary% &e临时点券、&b%permanent% &e永久点券。各批过期信息：&b%expirations%&e。'
+command-temporary-not-enough: '&b%player% &c没有足够的临时点券。'
+
+# 永久点券命令
+command-permanent-description: '单独管理永久点券'
+command-permanent-give-success: '&a已更新 &b%player% &a的永久点券，当前：&b%permanent%&a。'
+command-permanent-take-success: '&a已扣除 &b%player% &a的永久点券，剩余：&b%permanent%&a。'
+command-permanent-set-success: '&a已将 &b%player% &a的永久点券设置为 &b%permanent%&a。'
+command-permanent-reset-success: '&a已清空 &b%player% &a的永久点券。'
+command-permanent-look-success: '&b%player% &e有 &b%permanent% &e永久点券。'
+command-permanent-not-enough: '&b%player% &c没有足够的永久点券。'
 
 # 排行
 command-lead-description: '查看排行榜'
